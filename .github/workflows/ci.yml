@@ -2,12 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-2cnhfg]
   pull_request:
     branches: [main]
 
 jobs:
   ci:
-    uses: bare-swift/bare-swift/.github/workflows/package-ci.yml@main
+    uses: bare-swift/bare-swift/.github/workflows/package-ci.yml@claude/project-thread-2cnhfg
     with:
       docc-target: Deflate
