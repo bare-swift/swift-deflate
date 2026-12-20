@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] — 2026-12-20
 
 ### Added
 - `Deflate.Streaming.Encoder.syncFlush()`: everything compressed so far, byte-aligned and ending in an empty non-final stored block (`00 00 FF FF`), with the stream left open (zlib's `Z_SYNC_FLUSH`). RFC-0052, for permessage-deflate.
