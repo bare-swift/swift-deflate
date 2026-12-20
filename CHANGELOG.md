@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 14 tests (105 in total), including zlib vectors for the stored sync flush and for context takeover across two messages.
 
 ### Changed
+- Depends on swift-bytes 1.0 (was 0.1), so it can share a build with the HTTP and WebSocket packages. `Bytes` is unchanged between the two.
 - Minimum toolchain raised to Swift 6.4 (`swift-tools-version: 6.4`), per [RFC-0044](https://github.com/bare-swift/bare-swift/blob/main/rfcs/0044-swift-6.4-toolchain-floor.md). CI now builds and tests on Swift 6.4 on macOS and Linux. No source or API changes.
 
 ## [0.6.0] — 2026-05-18
