@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0] — 2026-12-20
 
 ### Added
 - `Deflate.Streaming.Encoder(level:windowBits:matchAcrossChunks:)` and `matchAcrossChunks`. When it is on, matches may reach back into earlier `update(_:)` chunks, up to `2^windowBits` bytes, as zlib does. This is permessage-deflate's context takeover on the compressing side (RFC-0053 D1). It is off by default, so existing callers keep chunk-independent output: swift-websocket 0.2.0 relies on that when the peer asks for no context takeover.
