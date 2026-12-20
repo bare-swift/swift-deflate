@@ -31,6 +31,14 @@ struct BitReader {
         bytes.append(contentsOf: chunk)
     }
 
+    /// Drops the bytes already read, so a long-lived stream does not keep its whole input.
+    /// Only call it with no snapshot outstanding.
+    mutating func compact() {
+        guard bytePos > 0 else { return }
+        bytes.removeFirst(bytePos)
+        bytePos = 0
+    }
+
     /// Snapshot of read position state. Used by streaming inflate to
     /// rewind to a clean checkpoint when a read truncates mid-symbol.
     struct Snapshot {

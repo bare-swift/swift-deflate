@@ -16,6 +16,9 @@ struct Matcher {
 
     private let input: ContiguousArray<UInt8>
     private let maxChain: Int
+    /// The farthest a match may reach back: `windowSize` or less (permessage-deflate's
+    /// `server_max_window_bits`).
+    private let window: Int
 
     /// `head[h]` = the most recent position whose 3-byte hash is `h`, or
     /// `-1` if no such position has been seen.
@@ -25,9 +28,10 @@ struct Matcher {
     /// 3-byte hash as position `i`, or `-1` if `i` was the first.
     private var prev: [Int]
 
-    init(_ input: ContiguousArray<UInt8>, maxChain: Int) {
+    init(_ input: ContiguousArray<UInt8>, maxChain: Int, window: Int = windowSize) {
         self.input = input
         self.maxChain = maxChain
+        self.window = Swift.min(window, Self.windowSize)
         self.head = [Int](repeating: -1, count: Self.hashSize)
         self.prev = [Int](repeating: -1, count: Self.windowSize)
     }
@@ -50,7 +54,7 @@ struct Matcher {
         var bestDist = 0
         var candidate = chainStart
         var chainLeft = maxChain
-        let minPos = max(0, pos - Self.windowSize)
+        let minPos = max(0, pos - window)
         let maxLen = min(Self.maxMatch, input.count - pos)
 
         while candidate >= minPos && chainLeft > 0 {
