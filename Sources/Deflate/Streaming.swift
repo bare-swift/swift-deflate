@@ -40,11 +40,24 @@ extension Deflate.Streaming {
 
         public let level: Deflate.Encoder.Level
 
+        /// The base-2 logarithm of the farthest a match reaches back, 8 through 15.
+        public let windowBits: Int
+
         private var writer: BitWriter
         private var state: State
 
         public init(level: Deflate.Encoder.Level = .default) {
+            self.init(level: level, windowBits: 15)
+        }
+
+        /// An encoder whose matches reach back at most `2^windowBits` bytes.
+        ///
+        /// permessage-deflate (RFC 7692) lets a peer limit the window to 8–15 bits. Unlike
+        /// zlib, which cannot compress with 8 and uses 9, this encoder honours 8. Values are
+        /// clamped to 8...15.
+        public init(level: Deflate.Encoder.Level = .default, windowBits: Int) {
             self.level = level
+            self.windowBits = Swift.max(8, Swift.min(15, windowBits))
             self.writer = BitWriter()
             self.state = .open
         }
@@ -81,6 +94,25 @@ extension Deflate.Streaming {
         /// swift-content-encoding v0.6.
         public mutating func drain() -> Bytes {
             guard case .open = state else { return Bytes() }
+            return writer.drain()
+        }
+
+        /// Returns everything compressed so far, byte-aligned, and leaves the stream open: a
+        /// sync flush (zlib's `Z_SYNC_FLUSH`).
+        ///
+        /// The output ends with an empty stored block that is not final, so its last four
+        /// bytes are `00 00 FF FF`. A decoder that has read it has decoded every byte passed
+        /// to ``update(_:)`` so far. permessage-deflate (RFC 7692 § 7.2.1) sends each
+        /// message this way and strips the four bytes. Silent no-op (returns empty `Bytes`)
+        /// after ``finish()``.
+        public mutating func syncFlush() -> Bytes {
+            guard case .open = state else { return Bytes() }
+            //   BFINAL=0, BTYPE=00, align, LEN=0x0000, NLEN=0xFFFF.
+            writer.writeBits(0, count: 1)
+            writer.writeBits(0, count: 2)
+            writer.alignToByte()
+            writer.writeByte(0x00); writer.writeByte(0x00)
+            writer.writeByte(0xFF); writer.writeByte(0xFF)
             return writer.drain()
         }
 
@@ -144,7 +176,7 @@ extension Deflate.Streaming {
                 case .best: return 4096
                 }
             }()
-            var matcher = Matcher(chunk.storage, maxChain: maxChain)
+            var matcher = Matcher(chunk.storage, maxChain: maxChain, window: 1 << windowBits)
             var tokens: [Token] = []
             let total = chunk.storage.count
             var pos = 0
@@ -212,6 +244,48 @@ extension Deflate.Streaming {
             self.state = .open
         }
 
+        /// A decoder that stops with ``DeflateError/outputTooLarge`` once more than
+        /// `maxOutput` decoded bytes are waiting for ``drain()`` or ``finish()``.
+        ///
+        /// Use it for input from a peer: a few kilobytes of DEFLATE can expand to gigabytes.
+        /// The check runs while decoding, before the output is stored.
+        public init(maxOutput: Int) {
+            self.inflater = StreamingInflater(limit: Swift.max(0, maxOutput))
+            self.pendingError = nil
+            self.state = .open
+        }
+
+        /// Decodes the input fed so far and returns the output not returned before. The
+        /// stream stays open, and the last 32 KiB of output stay as the window, so later
+        /// input may refer back to it.
+        ///
+        /// permessage-deflate (RFC 7692) feeds each message plus `00 00 FF FF` and drains;
+        /// with context takeover the next message refers back into earlier ones. Unlike
+        /// ``update(_:)``, this throws a decode error as soon as there is one. Silent no-op
+        /// (returns empty `Bytes`) after ``finish()``.
+        public mutating func drain() throws(DeflateError) -> Bytes {
+            guard case .open = state else { return Bytes() }
+            if let pendingError { throw pendingError }
+            do {
+                try inflater.run()
+            } catch {
+                pendingError = error
+                throw error
+            }
+            return Bytes(inflater.drain())
+        }
+
+        /// Bytes of output held, for tests: at most 32 KiB after ``drain()``.
+        var inflaterOutputCount: Int { inflater.output.count }
+
+        /// Starts a new stream: forgets the window, the input and any error, and keeps the
+        /// output limit. Works after ``finish()`` too.
+        public mutating func reset() {
+            inflater = StreamingInflater(limit: inflater.limit)
+            pendingError = nil
+            state = .open
+        }
+
         /// Feed a chunk of compressed input. The state-machine
         /// `StreamingInflater` consumes as much as buffered input allows
         /// and pauses cleanly at a symbol checkpoint when more input is
@@ -258,7 +332,7 @@ extension Deflate.Streaming {
             }
             switch inflater.phase {
             case .done:
-                return Bytes(inflater.output)
+                return Bytes(inflater.drain())
             default:
                 // Stream paused expecting more input that never arrived.
                 throw .truncated

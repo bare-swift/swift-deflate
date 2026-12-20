@@ -63,6 +63,16 @@ Per [RFC-0014](https://github.com/bare-swift/bare-swift/blob/main/rfcs/0014-phas
 - ``Deflate/Encoder``
 - ``Deflate/Encoder/Level``
 
+### Per-message compression (v0.7+)
+
+permessage-deflate (RFC 7692) compresses each WebSocket message as one piece of a single
+DEFLATE stream. The encoder ends each message with ``Deflate/Streaming/Encoder/syncFlush()``
+and can limit its window with ``Deflate/Streaming/Encoder/init(level:windowBits:)``. The
+decoder returns each message with ``Deflate/Streaming/Decoder/drain()``, keeps the last
+32 KiB as the window for the next one, and can start over with
+``Deflate/Streaming/Decoder/reset()``. Bound peer input with
+``Deflate/Streaming/Decoder/init(maxOutput:)``.
+
 ### Streaming compress (v0.3+)
 
 - ``Deflate/Streaming``

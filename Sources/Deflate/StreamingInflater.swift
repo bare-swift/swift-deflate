@@ -41,14 +41,39 @@ struct StreamingInflater: Sendable {
     var reader: BitReader
     var output: ContiguousArray<UInt8>
     var phase: Phase
+    /// `output[..<returned]` has been handed out by ``drain()``; the rest is pending.
+    /// What was handed out stays only as the back-reference window.
+    var returned = 0
+    /// The most pending output allowed before `.outputTooLarge`.
+    let limit: Int
 
-    /// Implementation cap on the output buffer (matches Inflater.outputLimit).
+    /// Default cap on the output buffer (matches Inflater.outputLimit).
     static let outputLimit = Inflater.outputLimit
+    /// The largest distance DEFLATE can refer back (RFC 1951 § 3.2.5).
+    static let windowSize = 32_768
 
-    init() {
+    init(limit: Int = outputLimit) {
         self.reader = BitReader()
         self.output = ContiguousArray<UInt8>()
         self.phase = .awaitingBlockHeader
+        self.limit = limit
+    }
+
+    /// Whether `count` more output bytes would pass the limit.
+    private func exceeds(adding count: Int) -> Bool {
+        output.count - returned + count > limit
+    }
+
+    /// Returns the pending output and keeps only the last 32 KiB as the window. Also drops
+    /// consumed input.
+    mutating func drain() -> ContiguousArray<UInt8> {
+        let result = ContiguousArray(output[returned...])
+        if output.count > Self.windowSize {
+            output.removeFirst(output.count - Self.windowSize)
+        }
+        returned = output.count
+        reader.compact()
+        return result
     }
 
     /// Append new compressed bytes to the reader buffer.
@@ -96,7 +121,7 @@ struct StreamingInflater: Sendable {
                     return  // need more input
                 }
                 let toCopy = Swift.min(remaining, avail)
-                if output.count + toCopy > Self.outputLimit {
+                if exceeds(adding: toCopy) {
                     throw DeflateError.outputTooLarge
                 }
                 // readBytes(_:) won't throw because avail ≥ toCopy.
@@ -120,8 +145,8 @@ struct StreamingInflater: Sendable {
                     // Rewind to clean pre-symbol checkpoint and pause.
                     reader.restore(snap)
                     return
-                } catch let e as DeflateError {
-                    throw e
+                } catch {
+                    throw error
                 }
                 if endOfBlock {
                     phase = lastBlock ? .done : .awaitingBlockHeader
@@ -242,7 +267,7 @@ struct StreamingInflater: Sendable {
     ) throws(DeflateError) -> Bool {
         let symbol = try litLen.decode(&reader)
         if symbol < 256 {
-            if output.count >= Self.outputLimit {
+            if exceeds(adding: 1) {
                 throw DeflateError.outputTooLarge
             }
             output.append(UInt8(symbol))
@@ -277,7 +302,7 @@ struct StreamingInflater: Sendable {
         if dist > output.count {
             throw DeflateError.invalidDistance
         }
-        if output.count + length > Self.outputLimit {
+        if exceeds(adding: length) {
             throw DeflateError.outputTooLarge
         }
         // Match copy is atomic — no reader access from here.
