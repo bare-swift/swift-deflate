@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `Deflate.Streaming.Encoder(level:windowBits:matchAcrossChunks:)` and `matchAcrossChunks`. When it is on, matches may reach back into earlier `update(_:)` chunks, up to `2^windowBits` bytes, as zlib does. This is permessage-deflate's context takeover on the compressing side (RFC-0053 D1). It is off by default, so existing callers keep chunk-independent output: swift-websocket 0.2.0 relies on that when the peer asks for no context takeover.
+- `Deflate.Streaming.Encoder.reset()`: forgets the input so far, so later matches cannot refer back before this point. The stream stays open and nothing is written (D2).
+- 9 tests (114 in total):
+  - One-shot output is pinned to 0.7.0, byte for byte.
+  - Streaming round-trips for chunk sizes 1 to 64 KiB and every window, in both modes.
+  - Every cross-chunk match is checked against the window and against the last `reset()`.
+  - Table rebasing and context takeover are covered.
+
+### Changed
+- The streaming encoder allocates its match-finder tables once, not per chunk.
+- The streaming encoder emits a fixed-Huffman block when that is smaller than a dynamic one, as it is for short blocks.
+- Huffman code lengths are built without allocating per package (D3).
+- Positions inside a match are added to the hash chains without searching (D4).
+- One-shot `Deflate.encode` output is byte-identical to 0.7.0.
+
+### Performance
+Measured on the same machine against 0.7.0:
+- 1 KiB messages through `update` + `syncFlush`:
+  - Chunks on their own (the default): 164 µs → 29 µs each (5.6×).
+  - With `matchAcrossChunks` and a repeated message: 8.5 µs each (19×), and 509 → 17 bytes.
+- One-shot encode of 1 MiB of text:
+  - `.fast`: 46 → 16 ms.
+  - `.default`: 140 → 28 ms.
+  - `.best`: 3.6 → 0.61 s.
+
 ## [0.7.0] — 2026-12-20
 
 ### Added

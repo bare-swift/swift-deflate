@@ -7,9 +7,10 @@ extension Deflate.Streaming {
     /// Streaming DEFLATE encoder. Feed chunks via ``update(_:)`` and
     /// terminate with ``finish()``. The encoder emits one DEFLATE block
     /// per ``update(_:)`` call (dynamic-Huffman for non-`.none` levels;
-    /// stored blocks for `.none`). Each block is independent — no LZ77
-    /// match search crosses chunk boundaries in v0.3 (deferred to v0.4
-    /// for ratio improvement).
+    /// stored blocks for `.none`). By default each block is independent: no
+    /// match reaches into an earlier chunk. Since v0.8 (RFC-0053),
+    /// ``init(level:windowBits:matchAcrossChunks:)`` lets matches reach back
+    /// into earlier chunks, up to `2^windowBits` bytes.
     ///
     /// Usage:
     /// ```swift
@@ -43,8 +44,12 @@ extension Deflate.Streaming {
         /// The base-2 logarithm of the farthest a match reaches back, 8 through 15.
         public let windowBits: Int
 
+        /// Whether matches may reach into earlier ``update(_:)`` chunks.
+        public let matchAcrossChunks: Bool
+
         private var writer: BitWriter
         private var state: State
+        private var matcher: WindowMatcher
 
         public init(level: Deflate.Encoder.Level = .default) {
             self.init(level: level, windowBits: 15)
@@ -56,10 +61,33 @@ extension Deflate.Streaming {
         /// zlib, which cannot compress with 8 and uses 9, this encoder honours 8. Values are
         /// clamped to 8...15.
         public init(level: Deflate.Encoder.Level = .default, windowBits: Int) {
+            self.init(level: level, windowBits: windowBits, matchAcrossChunks: false)
+        }
+
+        /// An encoder that, with `matchAcrossChunks`, lets matches reach back into earlier
+        /// ``update(_:)`` chunks, up to `2^windowBits` bytes, as zlib does.
+        ///
+        /// Without it, each chunk is compressed on its own, as before v0.8. With it, a
+        /// stream of small chunks, such as WebSocket messages under permessage-deflate's
+        /// context takeover, compresses far better. Call ``reset()`` to stop matches from
+        /// reaching before a point. Added in v0.8 (RFC-0053).
+        public init(level: Deflate.Encoder.Level = .default, windowBits: Int = 15, matchAcrossChunks: Bool) {
             self.level = level
             self.windowBits = Swift.max(8, Swift.min(15, windowBits))
+            self.matchAcrossChunks = matchAcrossChunks
             self.writer = BitWriter()
             self.state = .open
+            self.matcher = WindowMatcher(
+                maxChain: Self.maxChain(level), window: 1 << self.windowBits, acrossChunks: matchAcrossChunks)
+        }
+
+        private static func maxChain(_ level: Deflate.Encoder.Level) -> Int {
+            switch level {
+            case .none: return 0  // unused: `.none` emits stored blocks.
+            case .fast: return 8
+            case .default: return 32
+            case .best: return 4096
+            }
         }
 
         /// Feed a chunk to the encoder. Emits one DEFLATE block per call
@@ -116,6 +144,17 @@ extension Deflate.Streaming {
             return writer.drain()
         }
 
+        /// Forgets the input so far: later matches cannot refer to anything before this
+        /// point. The stream stays open and nothing is written. Without
+        /// ``matchAcrossChunks`` this changes nothing, since no match crosses a chunk.
+        ///
+        /// permessage-deflate's `no_context_takeover` (RFC 7692 § 7.1.1) calls this after
+        /// each message's ``syncFlush()``, so every message decodes on its own. Added in
+        /// v0.8 (RFC-0053).
+        public mutating func reset() {
+            matcher.reset()
+        }
+
         /// Emit a 5-byte empty stored block terminator (RFC 1951 § 3.2.4)
         /// and return the accumulated bytes. Throws
         /// ``DeflateError/encoderFinished`` on double-call.
@@ -138,7 +177,7 @@ extension Deflate.Streaming {
 
         private mutating func emitDynamicBlock(chunk: Bytes, isFinal: Bool) {
             let tokens = collectTokens(chunk: chunk)
-            BlockEncoder.emitDynamic(tokens: tokens, isFinal: isFinal, writer: &writer)
+            BlockEncoder.emitDynamic(tokens: tokens, isFinal: isFinal, allowFixed: true, writer: &writer)
         }
 
         private mutating func emitStoredBlocks(chunk: Bytes, isFinal: Bool) {
@@ -165,31 +204,24 @@ extension Deflate.Streaming {
             }
         }
 
-        /// Per-chunk LZ77. Matcher state is fresh per call (no window carry
-        /// across `update(_:)` calls in v0.3).
-        private func collectTokens(chunk: Bytes) -> [Token] {
-            let maxChain: Int = {
-                switch level {
-                case .none: return 0  // unreachable; .none path uses emitStoredBlocks.
-                case .fast: return 8
-                case .default: return 32
-                case .best: return 4096
-                }
-            }()
-            var matcher = Matcher(chunk.storage, maxChain: maxChain, window: 1 << windowBits)
+        /// LZ77 over the chunk. The matcher keeps the last `2^windowBits` bytes of earlier
+        /// chunks, so matches may reach back into them (v0.8, RFC-0053).
+        private mutating func collectTokens(chunk: Bytes) -> [Token] {
+            matcher.append(chunk.storage)
             var tokens: [Token] = []
-            let total = chunk.storage.count
-            var pos = 0
-            while pos < total {
+            tokens.reserveCapacity(chunk.storage.count / 4)
+            let end = matcher.end
+            var pos = end - chunk.storage.count
+            while pos < end {
                 let (matchLen, matchDist) = matcher.findMatch(at: pos)
-                if matchLen >= Matcher.minMatch {
+                if matchLen >= WindowMatcher.minMatch {
                     tokens.append(.match(length: matchLen, distance: matchDist))
-                    for k in 1..<matchLen where pos + k + Matcher.minMatch <= total {
-                        _ = matcher.findMatch(at: pos + k)
+                    for k in 1..<matchLen {
+                        matcher.insert(at: pos + k)
                     }
                     pos += matchLen
                 } else {
-                    tokens.append(.literal(chunk.storage[pos]))
+                    tokens.append(.literal(matcher.buffer[pos - matcher.base]))
                     pos += 1
                 }
             }

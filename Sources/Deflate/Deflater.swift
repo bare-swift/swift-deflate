@@ -70,7 +70,7 @@ struct Deflater {
             if matchLen >= Matcher.minMatch {
                 tokens.append(.match(length: matchLen, distance: matchDist))
                 for k in 1..<matchLen where pos + k + Matcher.minMatch <= total {
-                    _ = matcher.findMatch(at: pos + k)
+                    matcher.insert(at: pos + k)
                 }
                 pos += matchLen
             } else {
@@ -95,7 +95,7 @@ struct Deflater {
                         tokens.append(.literal(input.storage[pos]))
                         tokens.append(.match(length: nextLen, distance: nextDist))
                         for k in 1..<nextLen where pos + 1 + k + Matcher.minMatch <= total {
-                            _ = matcher.findMatch(at: pos + 1 + k)
+                            matcher.insert(at: pos + 1 + k)
                         }
                         pos += 1 + nextLen
                         continue
@@ -103,7 +103,7 @@ struct Deflater {
                 }
                 tokens.append(.match(length: matchLen, distance: matchDist))
                 for k in 1..<matchLen where pos + k + Matcher.minMatch <= total {
-                    _ = matcher.findMatch(at: pos + k)
+                    matcher.insert(at: pos + k)
                 }
                 pos += matchLen
             } else {
@@ -128,7 +128,7 @@ struct Deflater {
             if matchLen >= Matcher.minMatch {
                 emitLengthDistance(length: matchLen, distance: matchDist, writer: &writer)
                 for k in 1..<matchLen where pos + k + Matcher.minMatch <= total {
-                    _ = matcher.findMatch(at: pos + k)
+                    matcher.insert(at: pos + k)
                 }
                 pos += matchLen
             } else {

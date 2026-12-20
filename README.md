@@ -9,7 +9,7 @@ Part of the [bare-swift](https://github.com/bare-swift) ecosystem.
 Add to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/bare-swift/swift-deflate.git", from: "0.7.0")
+.package(url: "https://github.com/bare-swift/swift-deflate.git", from: "0.8.0")
 ```
 
 Then depend on the `Deflate` product:
