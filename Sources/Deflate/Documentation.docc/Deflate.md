@@ -73,6 +73,10 @@ decoder returns each message with ``Deflate/Streaming/Decoder/drain()``, keeps t
 ``Deflate/Streaming/Decoder/reset()``. Bound peer input with
 ``Deflate/Streaming/Decoder/init(maxOutput:)``.
 
+Since v0.8, ``Deflate/Streaming/Encoder/init(level:windowBits:matchAcrossChunks:)`` lets
+matches reach into earlier messages (context takeover on the compressing side), and
+``Deflate/Streaming/Encoder/reset()`` stops them from reaching before a point.
+
 ### Streaming compress (v0.3+)
 
 - ``Deflate/Streaming``

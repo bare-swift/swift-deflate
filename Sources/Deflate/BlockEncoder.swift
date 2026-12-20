@@ -12,7 +12,14 @@ enum Token {
 /// Emits a single DEFLATE block from a token stream.
 enum BlockEncoder {
     /// Emit a dynamic-Huffman block. `isFinal` controls BFINAL.
-    static func emitDynamic(tokens: [Token], isFinal: Bool, writer: inout BitWriter) {
+    ///
+    /// With `allowFixed`, a fixed-Huffman block is emitted instead when it is smaller,
+    /// as it is for short blocks whose code tables would cost more than they save. The
+    /// streaming encoder allows it (v0.8); the one-shot encoder does not, so its output
+    /// is unchanged.
+    static func emitDynamic(
+        tokens: [Token], isFinal: Bool, allowFixed: Bool = false, writer: inout BitWriter
+    ) {
         // 1. Histogram literal/length and distance symbols.
         var litFreq = [Int](repeating: 0, count: 286)
         var distFreq = [Int](repeating: 0, count: 30)
@@ -58,6 +65,28 @@ enum BlockEncoder {
         for i in 0..<19 { clReordered[i] = clLens[Tables.codeLengthOrder[i]] }
         var hclen = 19
         while hclen > 4 && clReordered[hclen - 1] == 0 { hclen -= 1 }
+
+        if allowFixed {
+            var dynamicBits = 3 + 5 + 5 + 4 + 3 * hclen
+            for (sym, n) in clFreq.enumerated() where n > 0 {
+                dynamicBits += n * clLens[sym]
+            }
+            dynamicBits += 2 * clFreq[16] + 3 * clFreq[17] + 7 * clFreq[18]
+            var fixedBits = 3
+            for (sym, n) in litFreq.enumerated() where n > 0 {
+                dynamicBits += n * litLens[sym]
+                fixedBits += n * Tables.fixedLitLenCodes[sym].1
+            }
+            for (sym, n) in distFreq.enumerated() where n > 0 {
+                dynamicBits += n * distLens[sym]
+                fixedBits += n * 5
+            }
+            // Extra bits for lengths and distances are the same in both, so they are left out.
+            if fixedBits < dynamicBits {
+                emitFixed(tokens: tokens, isFinal: isFinal, writer: &writer)
+                return
+            }
+        }
 
         // 7. Emit block header.
         writer.writeBits(isFinal ? 1 : 0, count: 1)
@@ -110,6 +139,30 @@ enum BlockEncoder {
         }
         let eobLen = litLens[256]
         writer.writeBits(Tables.reverseBits(litCodes[256], bits: eobLen), count: eobLen)
+    }
+
+    /// Emit a fixed-Huffman block (RFC 1951 § 3.2.6).
+    static func emitFixed(tokens: [Token], isFinal: Bool, writer: inout BitWriter) {
+        writer.writeBits(isFinal ? 1 : 0, count: 1)
+        writer.writeBits(1, count: 2)  // BTYPE = 01 (fixed)
+        for t in tokens {
+            switch t {
+            case .literal(let b):
+                let (code, len) = Tables.fixedLitLenCodes[Int(b)]
+                writer.writeBits(Tables.reverseBits(code, bits: len), count: len)
+            case .match(let length, let distance):
+                let (lcode, lextra, lextraBits) = Tables.encodeLengthCode(length)
+                let (lc, ll) = Tables.fixedLitLenCodes[lcode]
+                writer.writeBits(Tables.reverseBits(lc, bits: ll), count: ll)
+                if lextraBits > 0 { writer.writeBits(lextra, count: lextraBits) }
+                let (dcode, dextra, dextraBits) = Tables.encodeDistanceCode(distance)
+                let (dc, dl) = Tables.fixedDistanceCodes[dcode]
+                writer.writeBits(Tables.reverseBits(dc, bits: dl), count: dl)
+                if dextraBits > 0 { writer.writeBits(dextra, count: dextraBits) }
+            }
+        }
+        let (eobCode, eobLen) = Tables.fixedLitLenCodes[256]
+        writer.writeBits(Tables.reverseBits(eobCode, bits: eobLen), count: eobLen)
     }
 
     /// Run-length encode a code-length array into the 0..18 alphabet per

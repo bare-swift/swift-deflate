@@ -81,6 +81,15 @@ struct Matcher {
         return (bestLen, bestDist)
     }
 
+    /// Records `pos` in the hash chain without searching: the same table change as
+    /// ``findMatch(at:)``, for positions inside an emitted match.
+    mutating func insert(at pos: Int) {
+        guard pos + Self.minMatch <= input.count else { return }
+        let h = Int(hash3(at: pos))
+        prev[pos & (Self.windowSize - 1)] = head[h]
+        head[h] = pos
+    }
+
     private func hash3(at pos: Int) -> UInt32 {
         let a = UInt32(input[pos])
         let b = UInt32(input[pos + 1])

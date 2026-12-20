@@ -6,15 +6,22 @@
 /// Hirschberg, 1990) so the resulting code-length array never exceeds
 /// `maxBits`.
 enum HuffmanEncoder {
-    private struct Item {
+    /// One entry of a package-merge list: a leaf (`symbol >= 0`) or a package of two
+    /// entries of the level below (`symbol == -1`).
+    private struct Node {
         var weight: Int
-        var symbols: [Int]
+        var symbol: Int
     }
 
     /// Build code lengths for an alphabet given symbol frequencies.
     /// Symbols with frequency 0 get length 0 (excluded from the code).
     /// The output array has `frequencies.count` entries; lengths are
     /// guaranteed ≤ `maxBits`.
+    ///
+    /// Each level's merged list is kept as leaves and package markers. Packages are
+    /// always formed from consecutive pairs at the front of the level below, so the
+    /// lengths are counted top-down: if the chosen prefix of a level holds `p`
+    /// packages, they are the first `2p` entries of the level below.
     static func buildLengths(frequencies: [Int], maxBits: Int) -> [Int] {
         var lengths = [Int](repeating: 0, count: frequencies.count)
         var active: [(freq: Int, sym: Int)] = []
@@ -31,52 +38,50 @@ enum HuffmanEncoder {
             break
         }
 
-        let leafSorted: [Item] = active
+        // Stable sort, as before: equal frequencies keep symbol order.
+        let leaves: [Node] = active
             .sorted { $0.freq < $1.freq }
-            .map { Item(weight: $0.freq, symbols: [$0.sym]) }
-        var lastList = leafSorted
+            .map { Node(weight: $0.freq, symbol: $0.sym) }
 
+        var levels: [[Node]] = [leaves]
+        levels.reserveCapacity(maxBits)
         for _ in 1..<maxBits {
-            var packaged: [Item] = []
+            let last = levels[levels.count - 1]
+            var merged: [Node] = []
+            merged.reserveCapacity(leaves.count + last.count / 2)
+            // Merge `leaves` with the packages of `last`, taking the leaf on ties.
             var i = 0
-            while i + 1 < lastList.count {
-                packaged.append(Item(
-                    weight: lastList[i].weight + lastList[i + 1].weight,
-                    symbols: lastList[i].symbols + lastList[i + 1].symbols
-                ))
-                i += 2
+            var j = 0
+            let packageCount = last.count / 2
+            while i < leaves.count || j < packageCount {
+                if j < packageCount {
+                    let w = last[2 * j].weight + last[2 * j + 1].weight
+                    if i < leaves.count && leaves[i].weight <= w {
+                        merged.append(leaves[i]); i += 1
+                    } else {
+                        merged.append(Node(weight: w, symbol: -1)); j += 1
+                    }
+                } else {
+                    merged.append(leaves[i]); i += 1
+                }
             }
-            lastList = mergeSorted(leafSorted, packaged)
+            levels.append(merged)
         }
 
-        let pick = 2 * (active.count - 1)
-        let chosen = Array(lastList.prefix(pick))
-        var lenCount = [Int: Int]()
-        for item in chosen {
-            for sym in item.symbols {
-                lenCount[sym, default: 0] += 1
+        var take = 2 * (active.count - 1)
+        for level in levels.reversed() {
+            var packages = 0
+            for node in level.prefix(take) {
+                if node.symbol >= 0 {
+                    lengths[node.symbol] += 1
+                } else {
+                    packages += 1
+                }
             }
-        }
-        for (sym, l) in lenCount {
-            lengths[sym] = l
+            take = 2 * packages
+            if take == 0 { break }
         }
         return lengths
-    }
-
-    private static func mergeSorted(_ a: [Item], _ b: [Item]) -> [Item] {
-        var out: [Item] = []
-        out.reserveCapacity(a.count + b.count)
-        var i = 0, j = 0
-        while i < a.count && j < b.count {
-            if a[i].weight <= b[j].weight {
-                out.append(a[i]); i += 1
-            } else {
-                out.append(b[j]); j += 1
-            }
-        }
-        while i < a.count { out.append(a[i]); i += 1 }
-        while j < b.count { out.append(b[j]); j += 1 }
-        return out
     }
 
     /// Generate canonical codes (RFC 1951 § 3.2.2) from a code-length
